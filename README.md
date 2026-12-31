@@ -1,5 +1,7 @@
 # render-agent
 
+[Pi 接入 ModelGW 与三镜成片验收](docs/pi-modelgw.md) · 三镜 H3 已实测，语言模型需平台启用。
+
 AIGC 视频服务中的渲染 Agent。沿用**五层架构、八个业务模块**，以 Node.js + TypeScript 单服务内嵌 Pi SDK。支持用户独立输入与场记协作，完整 MVP 交付一条视频、实际提示词和制作清单。M0–M2 已实现任务管理和[镜头规划预览](docs/m2-planning.md)。[M3 FrameFlow 执行器](docs/frameflow.md)已接入第 4 阶段作业和 OBS 提示词交付，默认关闭，待真实总线联调。[M4 H3 视频生成与下载](docs/m4-generation.md)已接入，默认关闭，已完成测试环境单镜生成。[M5 候选选用与局部重做](docs/m5-selection.md)已接入，默认自动选用全段，无人工审核环节。[M6 合成与交付](docs/m6-delivery.md)支持按选段导出无声 MP4、读取制作清单和业务签收。
 
 **[本地启动与 API 示例](docs/local-development.md)**　Node.js 22.19+，运行 `npm ci`、`npm run check`、`npm run dev`。

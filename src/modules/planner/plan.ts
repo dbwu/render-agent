@@ -82,7 +82,7 @@ export async function plan(
       )
         issue('CONFLICTING_REQUIREMENTS', '请确认整片分镜与逐镜原文一致');
     }
-  } else if (infer && !full.match(marker)) {
+  } else if (infer && (infer.optimizeMarked || !full.match(marker))) {
     method = 'pi';
     if (full.length > 32000) throw new Problem(400, 'PI_INPUT_TOO_LONG');
     const raw = await infer(full);
@@ -98,6 +98,15 @@ export async function plan(
       context = draft.context;
       if (context + draft.shots.map((s) => s.source).join('') !== full)
         throw Error();
+      if (full.match(marker)) {
+        const marked = split(full);
+        if (
+          context !== marked.context ||
+          draft.shots.length !== marked.parts.length ||
+          draft.shots.some((s, i) => s.source !== marked.parts[i]!.source)
+        )
+          throw Error();
+      }
       parts = draft.shots.map((s, i) => {
         if (
           s.duration_seconds !== null &&

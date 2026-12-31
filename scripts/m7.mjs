@@ -16,9 +16,12 @@ function check(condition, code) {
 }
 async function main() {
   const mode = process.argv[2];
-  if (!['--live', '--resume'].includes(mode)) {
+  const total = mode === '--three-live' || mode === '--three-resume' ? 3 : 1;
+  if (
+    !['--live', '--resume', '--three-live', '--three-resume'].includes(mode)
+  ) {
     console.log(
-      'Use --live for ONE 4s 480P shot with audio, or --resume for an existing generation. Final MP4 is silent.',
+      'Use --live for one 4s shot or --three-live for THREE 4s shots at 480P. Resume with --resume or --three-resume. Final MP4 is silent.',
     );
     for (const name of [
       'RENDER_API_TOKEN',
@@ -74,7 +77,7 @@ async function main() {
   }
   const json = async (endpoint, payload) =>
     (await request(endpoint, payload)).json();
-  if (mode === '--live') {
+  if (mode === '--live' || mode === '--three-live') {
     const authorization_id = key.parse(env.M7_AUTHORIZATION_ID);
     const full_prompt = z.string().min(1).max(32000).parse(env.M7_PROMPT);
     await json(root, {
@@ -84,21 +87,22 @@ async function main() {
       task_id,
       revision,
       full_prompt,
-      output: { duration_seconds: 4, fps: 24, size_px: [864, 480] },
+      output: { duration_seconds: 4 * total, fps: 24, size_px: [864, 480] },
     });
-    const { plan } = await json(path + '/plan', { revision });
+    const { plan, issues } = await json(path + '/plan', { revision });
+    if (issues?.length) throw Error(issues.map((i) => i.code).join(','));
     check(
       plan?.model_profile === 'mh3Cinema' &&
         !plan.issues.length &&
-        plan.shots.length === 1 &&
-        plan.shots[0].duration_seconds === 4,
-      'ONE_4S_H3_SHOT_REQUIRED',
+        plan.shots.length === total &&
+        plan.shots.every((s) => s.duration_seconds === 4),
+      'EXPECTED_' + total + '_4S_H3_SHOTS',
     );
     await json(path + '/generate', {
       revision,
       plan_ref: plan.plan_ref,
       authorization_id,
-      max_shots: 1,
+      max_shots: total,
       resolution: '480P',
       generate_audio: true,
     });
@@ -109,20 +113,21 @@ async function main() {
   check(
     original.project_id === project_id &&
       original.revision === 1 &&
-      spec?.duration_seconds === 4 &&
+      spec?.duration_seconds === 4 * total &&
       spec.fps === 24 &&
       spec.size_px?.join('x') === '864x480',
-    'NOT_M7_SINGLE_SHOT',
+    'UNEXPECTED_M7_TASK',
   );
   const started = await json(path + '/generations?revision=1');
   check(
-    started.shots.length === 1 &&
-      started.shots[0].request.duration === 4 &&
-      started.shots[0].request.resolution === '480P',
-    'NOT_M7_SINGLE_SHOT',
+    started.shots.length === total &&
+      started.shots.every(
+        (s) => s.request.duration === 4 && s.request.resolution === '480P',
+      ),
+    'UNEXPECTED_M7_SHOTS',
   );
   let last;
-  while (true) {
+  polling: while (true) {
     const task = await json(path);
     check(
       task.revision === revision && task.project_id === project_id,
@@ -133,31 +138,32 @@ async function main() {
     if (task.status === 'ready_to_compose') {
       const list = await json(path + '/selections?revision=1');
       check(
-        list.seq === task.seq && list.shots.length === 1,
+        list.seq === task.seq && list.shots.length === total,
         'SELECTION_CHANGED',
       );
-      const { shot_id, selected } = list.shots[0];
-      const [num, den] = selected.asset.avg_frame_rate.split('/').map(Number);
-      const count = Math.round((4 * num) / den);
-      const [start, end] = selected.source_range;
-      check(
-        Number.isSafeInteger(count) &&
-          count > 0 &&
-          Math.round((count * 24 * den) / num) === 96,
-        'UNSUPPORTED_SOURCE_RATE',
-      );
-      if (end - start !== count) {
+      for (const { shot_id, selected } of list.shots) {
+        const [num, den] = selected.asset.avg_frame_rate.split('/').map(Number);
+        const count = Math.round((4 * num) / den);
+        const [start, end] = selected.source_range;
         check(
-          start === 0 && end === selected.asset.nb_read_frames && end > count,
-          'SOURCE_TOO_SHORT_OR_EDITED',
+          Number.isSafeInteger(count) &&
+            count > 0 &&
+            Math.round((count * 24 * den) / num) === 96,
+          'UNSUPPORTED_SOURCE_RATE',
         );
-        await json(path + '/shots/' + key.parse(shot_id) + '/select', {
-          revision,
-          seq: list.seq,
-          attempt_id: selected.attempt_id,
-          source_range: [0, count],
-        });
-        continue;
+        if (end - start !== count) {
+          check(
+            start === 0 && end === selected.asset.nb_read_frames && end > count,
+            'SOURCE_TOO_SHORT_OR_EDITED',
+          );
+          await json(path + '/shots/' + key.parse(shot_id) + '/select', {
+            revision,
+            seq: list.seq,
+            attempt_id: selected.attempt_id,
+            source_range: [0, count],
+          });
+          continue polling;
+        }
       }
       await json(path + '/compose', {
         revision,
@@ -172,8 +178,10 @@ async function main() {
     );
     const { shots } = await json(path + '/generations?revision=1');
     check(
-      shots.length === 1 &&
-        !['unknown', 'failed', 'cancelled'].includes(shots[0].status),
+      shots.length === total &&
+        shots.every(
+          (s) => !['unknown', 'failed', 'cancelled'].includes(s.status),
+        ),
       'CHECK_EXISTING_GENERATION',
     );
     await wait(3000);
@@ -191,19 +199,23 @@ async function main() {
   );
   const manifest = await json(result.manifest_ref);
   const { shots } = await json(path + '/generations?revision=1');
-  const attempt = shots[0];
   check(
     manifest.delivery_id === delivery_id &&
       manifest.task_id === task_id &&
       manifest.project_id === project_id &&
       manifest.revision === revision &&
-      manifest.shots.length === 1 &&
+      manifest.shots.length === total &&
       manifest.audio_policy === 'video_only' &&
-      shots.length === 1 &&
-      attempt.status === 'succeeded' &&
-      manifest.shots[0].source.attempt_id === attempt.attempt_id &&
-      manifest.shots[0].source.asset === attempt.asset.sha256 &&
-      manifest.shots[0].prompt === attempt.request.content[0].text,
+      shots.length === total &&
+      shots.every(
+        (attempt, i) =>
+          attempt.status === 'succeeded' &&
+          manifest.shots[i].range.join(',') ===
+            [96 * i, 96 * (i + 1)].join(',') &&
+          manifest.shots[i].source.attempt_id === attempt.attempt_id &&
+          manifest.shots[i].source.asset === attempt.asset.sha256 &&
+          manifest.shots[i].prompt === attempt.request.content[0].text,
+      ),
     'MANIFEST_MISMATCH',
   );
   const dir = join(env.M7_OUTPUT_DIR ?? '.data/m7-results', delivery_id);
@@ -246,8 +258,8 @@ async function main() {
       video.width === 864 &&
       video.height === 480 &&
       video.avg_frame_rate === '24/1' &&
-      Number(video.nb_read_frames) === 96 &&
-      Math.abs(Number(info.format.duration) - 4) < 0.002,
+      Number(video.nb_read_frames) === 96 * total &&
+      Math.abs(Number(info.format.duration) - 4 * total) < 0.002,
     'FILM_MISMATCH',
   );
   const save = (name, value) =>
@@ -255,8 +267,13 @@ async function main() {
   await save('manifest', manifest);
   await save('result', result);
   await save('verification', {
-    external_id: attempt.external_id,
-    attempt_id: attempt.attempt_id,
+    ...(total === 1
+      ? { external_id: shots[0].external_id, attempt_id: shots[0].attempt_id }
+      : {}),
+    attempts: shots.map(({ external_id, attempt_id }) => ({
+      external_id,
+      attempt_id,
+    })),
     sha256: manifest.video.sha256,
     info,
   });

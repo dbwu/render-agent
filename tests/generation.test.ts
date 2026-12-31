@@ -14,6 +14,8 @@ import { Generation } from '../src/modules/orchestrator/generation.js';
 import { connect } from '../src/infrastructure/database.js';
 import { buildApp } from '../src/app.js';
 import { generationConfig } from '../src/infrastructure/modelgw.js';
+import { piInference } from '../src/agent/planning.js';
+import { chatConfig } from '../src/agent/modelgw.js';
 
 test('disabled by default and fails closed on missing credentials', () => {
   assert.equal(generationConfig({}), undefined);
@@ -45,6 +47,14 @@ test('H3 HTTP gateway, persisted sequential generation, signed OBS downloads and
   const received: any[] = [];
   const salts = new Set<string>();
   const errors: string[] = [];
+  const common = '清晨的雪山湖畔，红帆船。';
+  const segments = [
+    '第一镜4秒，广角俯拍。',
+    '第二镜4秒，平视跟拍。',
+    '第三镜4秒，升高拉远。',
+  ];
+  const chatRequests: any[] = [];
+  let usePi = false;
   let state = 'queued',
     origin = '',
     deletes = 0,
@@ -85,6 +95,33 @@ test('H3 HTTP gateway, persisted sequential generation, signed OBS downloads and
       res.end(JSON.stringify(data));
     };
     if (req.method === 'POST') {
+      if (url.pathname === '/modelgw/v1/chat/completions') {
+        let raw = '';
+        for await (const chunk of req) raw += chunk;
+        const body = JSON.parse(raw);
+        chatRequests.push(body);
+        if (chatRequests.length > 1)
+          return send({ error: { message: 'unknown model' } }, 400);
+        const draft = {
+          context: common,
+          shots: segments.map((source, i) => ({
+            source,
+            duration_seconds: 4,
+            refinement: ['雪山倒影', '红帆迎风', '船尾波纹'][i],
+            checks: [],
+          })),
+          questions: [],
+        };
+        return send({
+          model: body.model,
+          choices: [
+            {
+              message: { role: 'assistant', content: JSON.stringify(draft) },
+              finish_reason: 'stop',
+            },
+          ],
+        });
+      }
       if (url.pathname !== '/modelgw/v1/video_generation')
         errors.push('wrong route');
       let raw = '';
@@ -149,6 +186,17 @@ test('H3 HTTP gateway, persisted sequential generation, signed OBS downloads and
     const db = await connect(process.env.TEST_DATABASE_URL, join(dir, 'db'));
     const app = buildApp(db, 'M4', false, false, {
       generation: config,
+      infer: usePi
+        ? piInference({
+            provider: 'modelgw',
+            model: 'qwen4-35b-a3b',
+            gateway: chatConfig({
+              MODELGW_BASE_URL: origin,
+              MODELGW_NSP_APPID: 'app',
+              MODELGW_NSP_SECRET: 'secret',
+            }),
+          })
+        : undefined,
       profile: 'mh3Cinema',
     });
     return { app, worker: new Generation(db, 'M4', config) };
@@ -936,6 +984,63 @@ test('H3 HTTP gateway, persisted sequential generation, signed OBS downloads and
         assert.equal(m.video.nb_read_frames, 96);
         assert.equal(received.length, before + 1);
       }
+      assert.deepEqual(errors, []);
+    },
+  );
+  await t.test(
+    'real Pi session with mock ModelGW chat, three H3 shots, verified MP4 and no fallback on 400',
+    async () => {
+      await ctx.app.close();
+      usePi = true;
+      config.maxShots = 3;
+      ctx = await open();
+      const address = await ctx.app.listen({ port: 0, host: '127.0.0.1' });
+      const env = {
+        ...process.env,
+        PORT: new URL(address).port,
+        RENDER_API_TOKEN: token,
+        RENDER_PROJECT: 'M4',
+        M7_TASK_ID: 'PI-THREE',
+        M7_PROMPT: common + segments.join(''),
+        M7_AUTHORIZATION_ID: 'PI-3',
+        M7_OUTPUT_DIR: join(dir, 'pi-three'),
+      };
+      const before = received.length;
+      for (const mode of ['--three-live', '--three-resume']) {
+        const { stdout } = await run(
+          process.execPath,
+          ['scripts/m7.mjs', mode],
+          { env, timeout: 60000 },
+        );
+        const result = JSON.parse(stdout.trim().split('\n').at(-1)!);
+        const m = JSON.parse(
+          await readFile(
+            join(env.M7_OUTPUT_DIR, result.delivery_id, 'manifest.json'),
+            'utf8',
+          ),
+        );
+        assert.equal(m.video.nb_read_frames, 288);
+        assert.equal(result.status, 'delivered');
+        assert.equal(received.length, before + 3);
+        assert.equal(chatRequests.length, 1);
+        for (const [i, word] of ['雪山倒影', '红帆迎风', '船尾波纹'].entries())
+          assert.ok(received[before + i].content[0].text.includes(word));
+      }
+      const body = chatRequests[0];
+      assert.equal(body.model, 'qwen4-35b-a3b');
+      assert.equal(body.stream, false);
+      assert.equal(body.reasoning_effort, 'none');
+      assert.match(body.messages[0].content, /视频镜头规划师/);
+      assert.ok(body.messages[1].content.includes(env.M7_PROMPT));
+      await assert.rejects(
+        run(process.execPath, ['scripts/m7.mjs', '--three-live'], {
+          env: { ...env, M7_TASK_ID: 'PI-BAD', M7_AUTHORIZATION_ID: 'BAD-3' },
+          timeout: 30000,
+        }),
+        /MODELGW_CHAT_HTTP_400/,
+      );
+      assert.equal(received.length, before + 3);
+      assert.equal(chatRequests.length, 2);
       assert.deepEqual(errors, []);
     },
   );

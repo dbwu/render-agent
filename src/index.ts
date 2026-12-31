@@ -6,6 +6,7 @@ import { id } from './modules/task/input.js';
 import { z } from 'zod';
 
 import { piInference } from './agent/planning.js';
+import { chatConfig } from './agent/modelgw.js';
 import { generationConfig } from './infrastructure/modelgw.js';
 const env = process.env;
 const port = z.coerce
@@ -18,6 +19,7 @@ const project = id.parse(env.RENDER_PROJECT ?? 'CAR');
 const generation = generationConfig(env);
 const frame = frameConfig(env);
 const config = {
+  gateway: env.PI_PROVIDER === 'modelgw' ? chatConfig(env) : undefined,
   modelsPath: env.PI_MODELS_PATH,
   provider: env.PI_PROVIDER,
   model: env.PI_MODEL,

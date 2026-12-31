@@ -33,6 +33,27 @@ export function originOf(raw: string) {
   return u.origin;
 }
 
+export function gatewayHeaders(
+  uri: string,
+  requestId: string,
+  auth?: { appid: string; secret: string },
+) {
+  const headers: Record<string, string> = { 'X-Request-Id': requestId };
+  if (auth) {
+    const salt = randomBytes(16).toString('hex'),
+      ts = String(Date.now());
+    Object.assign(headers, {
+      appid: auth.appid,
+      salt,
+      ts,
+      uri,
+      nspKey: createHmac('sha256', auth.secret)
+        .update([uri, salt, ts].join('|'))
+        .digest('base64'),
+    });
+  }
+  return headers;
+}
 export class ModelGW implements Gateway {
   readonly origin: string;
   constructor(
@@ -49,22 +70,8 @@ export class ModelGW implements Gateway {
     body?: H3Request,
   ) {
     const url = new URL('/modelgw/v1/' + path, this.origin);
-    const headers: Record<string, string> = { 'X-Request-Id': requestId };
+    const headers = gatewayHeaders(url.pathname, requestId, this.auth);
     if (body) headers['Content-Type'] = 'application/json';
-    if (this.auth) {
-      const salt = randomBytes(16).toString('hex'),
-        ts = String(Date.now()),
-        uri = url.pathname;
-      Object.assign(headers, {
-        appid: this.auth.appid,
-        salt,
-        ts,
-        uri,
-        nspKey: createHmac('sha256', this.auth.secret)
-          .update([uri, salt, ts].join('|'))
-          .digest('base64'),
-      });
-    }
     const response = await fetch(url, {
       method,
       headers,

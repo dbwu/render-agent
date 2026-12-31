@@ -1,5 +1,6 @@
 import { resolve, join } from 'node:path';
 import { mkdir } from 'node:fs/promises';
+import { registerChat, type ChatConfig } from './modelgw.js';
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -9,6 +10,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 
 export interface PiConfig {
+  gateway?: ChatConfig;
   modelsPath?: string;
   provider?: string;
   model?: string;
@@ -42,6 +44,8 @@ export async function openSession(
     allowModelNetwork: false,
     refreshOnCreate: false,
   });
+  if (config.provider === 'modelgw' && config.model && config.gateway)
+    registerChat(modelRuntime, config.model, config.gateway);
   const model =
     config.provider && config.model
       ? modelRuntime.getModel(config.provider, config.model)

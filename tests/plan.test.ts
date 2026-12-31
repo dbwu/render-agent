@@ -135,6 +135,39 @@ test('marked shots preserve common context, action windows and final range', asy
   );
   assert.match(result.shots[1]!.prompt, /前标/);
 });
+test('Pi splits unnumbered prose, keeps source order and rejects rewritten explicit cuts', async () => {
+  const context = '晨雾中的红帆船。';
+  const segments = ['航拍4秒。', '侧面跟拍4秒。', '升高拉远4秒。'];
+  const infer = Object.assign(
+    async () =>
+      JSON.stringify({
+        context,
+        shots: segments.map((source, i) => ({
+          source,
+          duration_seconds: 4,
+          checks: [],
+          refinement: ['湖面倒影', '帆布细节', '山脊轮廓'][i],
+        })),
+        questions: [],
+      }),
+    { optimizeMarked: true },
+  );
+  const result = await plan(
+    prompt(context + segments.join('')),
+    infer,
+    'mh3Cinema',
+  );
+  assert.equal(result.method, 'pi');
+  assert.equal(result.output.frames, 288);
+  assert.match(result.shots[1]!.prompt, /帆布细节/);
+  assert.doesNotMatch(result.shots[1]!.prompt, /山脊轮廓/);
+  segments[0] = '第一镜4秒，航拍。第二镜';
+  segments[1] = '4秒，侧面跟拍。';
+  segments[2] = '第三镜4秒，升高拉远。';
+  await assert.rejects(plan(prompt(context + segments.join('')), infer), {
+    code: 'INVALID_PI_OUTPUT',
+  });
+});
 test('infeasible constraints hold production requests', async () => {
   for (const [text, code] of [
     ['参考图1生成4秒视频', 'UNSUPPORTED_INPUT'],
