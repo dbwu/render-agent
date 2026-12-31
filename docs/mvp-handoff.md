@@ -1,5 +1,7 @@
 # 渲染 Agent 纯文本输入输出协议 v1
 
+> **适用范围**　完整制片使用本文的 v1 业务消息。FrameFlow 第 4 阶段通过 jobs 适配输入与状态，查询成功不能替代 render.ack。见[单服务架构](architecture.md)和[FrameFlow 接入](frameflow.md)。
+
 **渲染组自定义 · MVP 设计草案**　[内部镜头方案](mvp-shot-plan.md) · [审核与返工](mvp-feedback.md) · [开工清单](architecture.md#52-分阶段确认清单)
 
 **渲染组先定义并维护 v1。** 场记 Agent 的原始输出格式尚未确定。现在用本文的单镜和三镜样例直接走查渲染侧逻辑，无需等待场记定稿。下文所有字段约束都针对转换后的消息。上游只给一段文字也能接入，输入无需图片或视频文件。
