@@ -1,0 +1,32 @@
+name: render-agent
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+      - name: Verify clean PostgreSQL schema and HTTP contract
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
+        run: |
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f schemas/render-service/changelog/001.sql
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f schemas/render-service/changelog/002.sql
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f schemas/render-service/changelog/003.sql
+          npm test
+      - run: docker build -t render-agent:test .

@@ -1,6 +1,8 @@
 # render-agent
 
-AIGC 视频服务中的渲染 Agent。沿用**五层架构、八个业务模块**，以 Node.js + TypeScript 单服务内嵌 Pi SDK。支持用户独立输入与场记协作，完整 MVP 交付一条视频、实际提示词和制作清单。仓库目前为设计文档，尚未实现后台服务。
+AIGC 视频服务中的渲染 Agent。沿用**五层架构、八个业务模块**，以 Node.js + TypeScript 单服务内嵌 Pi SDK。支持用户独立输入与场记协作，完整 MVP 交付一条视频、实际提示词和制作清单。M0–M2 已实现任务管理和[镜头规划预览](docs/m2-planning.md)。[M4 H3 视频生成与下载](docs/m4-generation.md)已接入，默认关闭，待真实网关联调。审核与交付仍待开发。
+
+**[本地启动与 API 示例](docs/local-development.md)**　Node.js 22.19+，运行 `npm ci`、`npm run check`、`npm run dev`。
 
 ## 两个验收节点
 

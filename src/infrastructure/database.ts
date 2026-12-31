@@ -1,0 +1,75 @@
+import { readFile, mkdir } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+import pg from 'pg';
+
+export type Query = <T extends object>(
+  sql: string,
+  params?: unknown[],
+) => Promise<T[]>;
+export interface Database {
+  query: Query;
+  transaction<T>(work: (q: Query) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+}
+
+export async function connect(
+  url?: string,
+  directory = '.data/postgres',
+): Promise<Database> {
+  if (url) {
+    const pool = new pg.Pool({
+      connectionString: url,
+      connectionTimeoutMillis: 5000,
+    });
+    return {
+      query: async (sql, args) => (await pool.query(sql, args)).rows,
+      async transaction(work) {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const result = await work(
+            async (sql, args) => (await client.query(sql, args)).rows,
+          );
+          await client.query('COMMIT');
+          return result;
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        } finally {
+          client.release();
+        }
+      },
+      close: () => pool.end(),
+    };
+  }
+  if (directory !== 'memory://') await mkdir(directory, { recursive: true });
+  const local = new PGlite(directory);
+  const installed = await local.query<{ installed: boolean }>(
+    "SELECT to_regclass('render_generation') IS NOT NULL AS installed",
+  );
+  if (!installed.rows[0]?.installed)
+    await local.transaction(async (tx) => {
+      for (const migration of ['001', '002', '003'])
+        await tx.exec(
+          await readFile(
+            new URL(
+              `../../schemas/render-service/changelog/${migration}.sql`,
+              import.meta.url,
+            ),
+            'utf8',
+          ),
+        );
+    });
+  return {
+    query: async <T extends object>(sql: string, args?: unknown[]) =>
+      (await local.query<T>(sql, args)).rows,
+    transaction: (work) =>
+      local.transaction((tx) =>
+        work(
+          async <T extends object>(sql: string, args?: unknown[]) =>
+            (await tx.query<T>(sql, args)).rows,
+        ),
+      ),
+    close: () => local.close(),
+  };
+}

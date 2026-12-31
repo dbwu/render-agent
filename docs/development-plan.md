@@ -1,12 +1,12 @@
 # 渲染 Agent 开发计划
 
-五层八模块贯穿全部里程碑。M3 验收 FrameFlow 第 4 阶段提示词交接，M7 验收独立或协作制片的完整视频。两条路径共用同一服务和规划逻辑。所有条目均为待开发工作。
+五层八模块贯穿全部里程碑。M3 验收 FrameFlow 第 4 阶段提示词交接，M7 验收独立或协作制片的完整视频。两条路径共用同一服务和规划逻辑。[M0/M1 本地实现](local-development.md)已覆盖会话初始化、任务与作业受理、查询、取消和重投恢复。[M2 规划接口](m2-planning.md)已接入任务管理，使用内置指令和规则，真实语言模型效果待验证。[M4](m4-generation.md) 已实现 H3 提交、查单、取消与下载，本地模拟网关测试通过，真实环境仍待验收。HTTP 集成测试使用本地嵌入式 PostgreSQL，外部环境另验。
 
 [模块映射](architecture.md#单服务实现映射) · [总线协议](frameflow.md) · [原有制片验收案例](architecture.md#6-mvp-设计缺口与评审案例)
 
 ## 技术基线
 
-确定使用 Node.js、TypeScript、Pi 1.5.2 和单工作负载。建议用 Fastify 提供 HTTP、Zod 校验协议、Vitest 做测试，具体 Node.js 版本在验证 Pi SDK 和平台基础镜像后锁定。优先验证 Node.js 直接接入机机认证、密钥注入、审计与 OBS 的能力。
+确定使用 Node.js、TypeScript、Pi 1.5.2 和单工作负载。使用 Fastify、Zod 和 Node.js 测试运行器，当前本地版本为 Node.js 22.23.5。优先验证 Node.js 直接接入机机认证、密钥注入、审计与 OBS 的能力。
 
 采用 PostgreSQL 与外部 Liquibase 管理业务记录及迁移。建议抽象 JobStore、ArtifactStore、Planner 三个接口。先用本地持久化存储、文件目录和固定计划验证契约，再接入共享数据库、测试 OBS 和 Pi。内存实现仅供单元测试。本地契约测试可使用模拟媒体，首轮真实出片必须接入真实生成与合成工具。
 
