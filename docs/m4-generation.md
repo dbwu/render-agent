@@ -1,10 +1,10 @@
 # M4 · 从 RenderPlan 到 H3 候选视频
 
-以同级仓库 `aigc_kanban/aigc模型平台信息` 中的 ModelGW 调用约定、NSP 机机鉴权、H3 视频生成、视频查询及取消删除文档为依据。仅支持独立制片、纯文字、逐镜单段生成。FrameFlow 第 4 阶段不会调用视频模型。接口实现不代表已在团队环境实测。
+以同级仓库 `aigc_kanban/aigc模型平台信息` 中的 ModelGW 调用约定、NSP 机机鉴权、H3 视频生成、视频查询及取消删除文档为依据。仅支持独立制片、纯文字、逐镜单段生成。FrameFlow 第 4 阶段不会调用视频模型。测试环境单镜 480P 已实测，详见 [M7 验收记录](m7-acceptance.md)。
 
 ## 本地测试
 
-执行 `npm ci`、`npm run build` 和 `npm test`。测试使用本地 HTTP 网关和自制的 4 秒蓝色视频 tests/blue.mp4，无需团队凭据或付费。测试检查请求映射、NSP 签名、任务号、重启、重复提交、取消、失败和文件探测。外部 PostgreSQL 按顺序应用 [001](../schemas/render-service/changelog/001.sql)、[002](../schemas/render-service/changelog/002.sql)、[003](../schemas/render-service/changelog/003.sql) 迁移。PGlite 默认自动初始化。
+执行 `npm ci`、`npm run build` 和 `npm test`。测试使用本地 HTTP 网关和自制的 4 秒蓝色视频 tests/blue.mp4，无需团队凭据或付费。测试检查请求映射、NSP 签名、任务号、重启、重复提交、取消、失败和文件探测。外部 PostgreSQL 按顺序应用 [001](../schemas/render-service/changelog/001.sql)、[002](../schemas/render-service/changelog/002.sql)、[003](../schemas/render-service/changelog/003.sql)、[004](../schemas/render-service/changelog/004.sql)、[005](../schemas/render-service/changelog/005.sql)、[006](../schemas/render-service/changelog/006.sql) 迁移。PGlite 默认自动初始化。
 
 ## 配置
 
@@ -78,4 +78,4 @@ Invoke-WebRequest "$base/$task/shots/A1/video?revision=1" -Headers $headers -Out
 3. 通过 GET /modelgw/v1/query/video_generation 查询同环境的外部任务。GET 本地 generations 只读取持久化进度。请求诊断号不能代替外部任务号。5xx 或断线有有效任务号时继续查单，无编号时置 unknown，阻止后续派发。提交中断超 4 分钟同样标为 unknown。此时按提交时间和诊断号向平台查证，不自动补单。
 4. POST `/v1/render/tasks/{task_id}/cancel`，正文 `{"revision":1}`。本地取消立即阻止待提交镜头，已提交镜头继续核对。仅在刚查到 queued 时尝试一次 DELETE。执行中的任务可能继续计费。查询与删除不具原子性，若期间进入终态，平台可能删除任务记录，返回 deleted 将如实保留。409 或取消响应丢失时继续查询，不重复 DELETE。迟到结果不改变本地取消状态。
 5. 成功后直接流式下载 content.url，不转发网关凭据。上限 256 MiB，FFprobe 检查视频轨和包、读取时长尺寸和帧率，按 SHA-256 存档。下载失败重新查单取链接，累计三次后停止，不重新生成。签名链接不写入数据库。文件探测不能替代逐帧解码和人工选片。
-6. 全部候选归档后进入 awaiting_review。M5 审核、重做和 M6 合成另行实现。当前查询失败会保留已知外部任务号并持续轮询，长期 404、过期凭据或未知受理需人工处理。
+6. [M5](m5-selection.md) 自动选用归档候选，选段齐全后进入 ready_to_compose。M6 合成另行实现。无需人工审核。当前查询失败会保留已知外部任务号并持续轮询，长期 404、过期凭据或未知受理需人工处理。

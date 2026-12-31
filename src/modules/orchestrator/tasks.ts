@@ -7,9 +7,13 @@ interface Snapshot {
   plan: RenderPlan | null;
   issues: Issue[] | null;
   payload: Submission;
+  delivery_id: string | null;
   status:
+    | 'awaiting_ack'
+    | 'delivered'
     | 'generating'
-    | 'awaiting_review'
+    | 'needs_selection'
+    | 'ready_to_compose'
     | 'accepted'
     | 'cancelled'
     | 'planning'
@@ -46,42 +50,42 @@ export class Tasks {
   }
 
   submit(input: Submission) {
-    return this.db.transaction(async (q) => {
-      const key = [input.project_id, input.task_id];
-      const args = [...key, input.revision, JSON.stringify(input)];
-      const inserted = await q(
-        'INSERT INTO render_task(project_id,task_id,revision) VALUES ($1,$2,1) ON CONFLICT DO NOTHING RETURNING revision',
-        key,
-      );
-      const current = inserted.length ? 0 : await this.lock(q, key);
-      if (input.revision <= current) {
-        const [existing] = await q<Snapshot>(
-          'SELECT *,payload=$4::jsonb AS same FROM render_snapshot WHERE project_id=$1 AND task_id=$2 AND revision=$3',
-          args,
-        );
-        if (!existing?.same)
-          throw new Problem(409, 'REVISION_CONFLICT', current);
-        return { row: existing, replay: true };
-      }
-      if (input.revision !== current + 1)
-        throw new Problem(409, 'REVISION_GAP', current || undefined);
-      if (current) {
-        const [old] = await q<Snapshot>(select, [...key, current]);
-        if (old?.status === 'cancelled')
-          throw new Problem(409, 'TASK_CANCELLED', current);
-        if (old?.status === 'generating')
-          throw new Problem(409, 'GENERATION_ACTIVE', current);
-        await q(
-          'UPDATE render_task SET revision=$3 WHERE project_id=$1 AND task_id=$2',
-          [...key, input.revision],
-        );
-      }
-      const [row] = await q<Snapshot>(
-        'INSERT INTO render_snapshot(project_id,task_id,revision,payload) VALUES($1,$2,$3,$4) RETURNING *',
+    return this.db.transaction((q) => this.submitIn(q, input));
+  }
+  async submitIn(q: Query, input: Submission) {
+    const key = [input.project_id, input.task_id];
+    const args = [...key, input.revision, JSON.stringify(input)];
+    const inserted = await q(
+      'INSERT INTO render_task(project_id,task_id,revision) VALUES ($1,$2,1) ON CONFLICT DO NOTHING RETURNING revision',
+      key,
+    );
+    const current = inserted.length ? 0 : await this.lock(q, key);
+    if (input.revision <= current) {
+      const [existing] = await q<Snapshot>(
+        'SELECT *,payload=$4::jsonb AS same FROM render_snapshot WHERE project_id=$1 AND task_id=$2 AND revision=$3',
         args,
       );
-      return { row: row!, replay: false };
-    });
+      if (!existing?.same) throw new Problem(409, 'REVISION_CONFLICT', current);
+      return { row: existing, replay: true };
+    }
+    if (input.revision !== current + 1)
+      throw new Problem(409, 'REVISION_GAP', current || undefined);
+    if (current) {
+      const [old] = await q<Snapshot>(select, [...key, current]);
+      if (old?.status === 'cancelled')
+        throw new Problem(409, 'TASK_CANCELLED', current);
+      if (old?.status === 'generating')
+        throw new Problem(409, 'GENERATION_ACTIVE', current);
+      await q(
+        'UPDATE render_task SET revision=$3 WHERE project_id=$1 AND task_id=$2',
+        [...key, input.revision],
+      );
+    }
+    const [row] = await q<Snapshot>(
+      'INSERT INTO render_snapshot(project_id,task_id,revision,payload) VALUES($1,$2,$3,$4) RETURNING *',
+      args,
+    );
+    return { row: row!, replay: false };
   }
 
   async preview(
@@ -171,11 +175,13 @@ export class Tasks {
         args,
       );
       const [row] = await q<Snapshot>(
-        "UPDATE render_snapshot SET status='cancelled',seq=seq+1,updated_at=now() WHERE project_id=$1 AND task_id=$2 AND revision=$3 AND status<>'cancelled' RETURNING *",
+        "UPDATE render_snapshot SET status='cancelled',delivery_id=NULL,seq=seq+1,updated_at=now() WHERE project_id=$1 AND task_id=$2 AND revision=$3 AND status NOT IN ('cancelled','delivered') RETURNING *",
         args,
       );
       if (row) return row;
       const [previous] = await q<Snapshot>(select, args);
+      if (previous?.status === 'delivered')
+        throw new Problem(409, 'ALREADY_DELIVERED');
       return previous!;
     });
   }

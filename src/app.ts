@@ -1,4 +1,7 @@
 import Fastify from 'fastify';
+import { timingSafeEqual } from 'node:crypto';
+import { FrameWorker } from './modules/orchestrator/frameflow.js';
+import type { FrameConfig } from './infrastructure/frameflow.js';
 import { z } from 'zod';
 import type { Database } from './infrastructure/database.js';
 import { Tasks } from './modules/orchestrator/tasks.js';
@@ -17,6 +20,7 @@ export function buildApp(
     infer?: Infer;
     profile?: string;
     generation?: GenerationConfig;
+    frame?: FrameConfig;
   } = {},
 ) {
   id.parse(project);
@@ -26,6 +30,30 @@ export function buildApp(
     logController: new Fastify.LogController({ disableRequestLogging: true }),
   });
   const tasks = new Tasks(db);
+  const frame = options.frame;
+  const reserved = /^ff-[a-f0-9-]{36}$/;
+  app.addHook('onRequest', async (req) => {
+    const route = req.routeOptions.url;
+    if (route === '/health' || route === '/ready') return;
+    const token =
+      route?.startsWith('/v1/jobs') && frame
+        ? frame.token
+        : (options.generation?.token ?? frame?.token);
+    if (token) {
+      const expected = Buffer.from('Bearer ' + token);
+      const actual = Buffer.from(req.headers.authorization ?? '');
+      if (
+        actual.length !== expected.length ||
+        !timingSafeEqual(actual, expected)
+      )
+        throw new Problem(401, 'UNAUTHORIZED');
+    }
+    const task = (req.params as { task_id?: string })?.task_id;
+    if (task && reserved.test(task) && !frame)
+      throw new Problem(404, 'NOT_FOUND');
+    if (req.method === 'POST' && task && reserved.test(task))
+      throw new Problem(409, 'FRAMEFLOW_MANAGED');
+  });
   const taskKey = z.object({ task_id: id });
   const jobKey = z.object({ job_id: z.uuid() });
   function status(row: Awaited<ReturnType<Tasks['get']>>) {
@@ -38,6 +66,7 @@ export function buildApp(
       revision,
       seq: row.seq,
       status: row.status,
+      delivery_id: row.delivery_id ?? undefined,
       issues: row.issues ?? undefined,
       plan_ref: row.plan?.plan_ref,
     };
@@ -53,6 +82,24 @@ export function buildApp(
     );
   });
   app.addHook('onClose', async () => db.close());
+  if (frame && frame.pollMs !== 0) {
+    const worker = new FrameWorker(db, project, frame, options.infer);
+    let timer: NodeJS.Timeout;
+    app.addHook('onReady', async () => {
+      timer = setInterval(
+        () =>
+          void worker
+            .tick()
+            .catch(() => app.log.error('FrameFlow worker error')),
+        frame.pollMs ?? 1000,
+      );
+      timer.unref();
+    });
+    app.addHook('onClose', async () => {
+      clearInterval(timer);
+      await worker.drain();
+    });
+  }
   if (options.generation)
     generationRoutes(app, db, project, options.generation);
   app.setErrorHandler((err, req, reply) => {
@@ -74,12 +121,14 @@ export function buildApp(
   app.get('/health', async () => ({ status: 'ok', pi_session: piReady }));
   app.get('/ready', async () => {
     await db.query(
-      'SELECT render_snapshot.plan FROM render_task,render_snapshot,render_job,render_generation LIMIT 0',
+      'SELECT render_snapshot.plan,render_job.prepared FROM render_task,render_snapshot,render_job,render_generation,render_delivery LIMIT 0',
     );
     return { status: 'ready' };
   });
   app.post('/v1/render/tasks', async (req, reply) => {
     const input = submission.parse(req.body);
+    if (reserved.test(input.task_id))
+      throw new Problem(409, 'FRAMEFLOW_MANAGED');
     if (input.project_id !== project)
       throw new Problem(403, 'PROJECT_MISMATCH');
     const { row, replay } = await tasks.submit(input);
@@ -119,14 +168,19 @@ export function buildApp(
     return status(await tasks.cancel(project, task_id, revision));
   });
   app.post('/v1/jobs', async (req, reply) => {
-    const { value, replay } = await queue(db, project, job.parse(req.body));
+    const { value, replay } = await queue(
+      db,
+      project,
+      job.parse(req.body),
+      frame,
+    );
     return reply.code(replay ? 200 : 202).send(value);
   });
   app.get('/v1/jobs/:job_id', async (req) =>
-    lookup(db, project, jobKey.parse(req.params).job_id, false),
+    lookup(db, project, jobKey.parse(req.params).job_id, false, frame),
   );
   app.post('/v1/jobs/:job_id/cancel', async (req) =>
-    lookup(db, project, jobKey.parse(req.params).job_id, true),
+    lookup(db, project, jobKey.parse(req.params).job_id, true, frame),
   );
   return app;
 }

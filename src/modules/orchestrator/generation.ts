@@ -11,6 +11,7 @@ import {
 } from '../gateway/contract.js';
 import { Problem, id, positiveInt } from '../task/input.js';
 import type { RenderPlan } from '../planner/plan.js';
+import { refreshSelection, selectRange } from './selection.js';
 
 export const approval = z.strictObject({
   revision: positiveInt,
@@ -71,7 +72,7 @@ export class Generation {
       const [existing] = await q<{ same: boolean }>(
         'SELECT approval=$4::jsonb AND origin=$5 AS same FROM render_generation WHERE ' +
           match +
-          ' LIMIT 1',
+          ' AND attempt_no=1 LIMIT 1',
         [...key, JSON.stringify(auth), this.config.gateway.origin],
       );
       if (existing) {
@@ -114,18 +115,18 @@ export class Generation {
   }
   async list(task: string, rev: number) {
     return this.db.query(
-      'SELECT shot_id,attempt_id,external_id,status,progress,queue_position,error_code,asset,submitted_at,checked_at,diagnostic,request,approval,cancel_sent,download_failures FROM render_generation WHERE ' +
+      'SELECT shot_id,attempt_id,attempt_no,parent_attempt_id,selected_range,rejected_reason,external_id,status,progress,queue_position,error_code,asset,submitted_at,checked_at,diagnostic,request,approval,cancel_sent,download_failures FROM render_generation WHERE ' +
         match +
-        ' ORDER BY position',
+        ' ORDER BY position,attempt_no',
       [this.project, task, rev],
     );
   }
-  async video(task: string, rev: number, shot: string) {
+  async video(task: string, rev: number, shot: string, attempt?: string) {
     const [row] = await this.db.query<Attempt>(
       'SELECT asset FROM render_generation WHERE ' +
         match +
-        " AND shot_id=$4 AND status='succeeded'",
-      [this.project, task, rev, shot],
+        " AND shot_id=$4 AND status='succeeded' AND (($5::uuid IS NULL AND selected_range IS NOT NULL) OR attempt_id=$5)",
+      [this.project, task, rev, shot, attempt ?? null],
     );
     if (!row?.asset) throw new Problem(404, 'ASSET_NOT_READY');
     return this.config.videos.open(row.asset.sha256);
@@ -154,9 +155,9 @@ export class Generation {
     JOIN render_task t USING(project_id,task_id)
     WHERE g.project_id=$1 AND g.origin=$2 AND (g.claim_id IS NULL OR g.checked_at<now()-interval '4 minutes')
     AND (g.status IN ('queued','running') OR
-     (g.status='pending' AND s.status='generating' AND t.revision=g.revision AND NOT EXISTS
+     (g.status='pending' AND s.status='generating' AND t.revision=g.revision AND (g.attempt_no>1 OR NOT EXISTS
        (SELECT 1 FROM render_generation prev WHERE prev.project_id=g.project_id AND prev.task_id=g.task_id AND prev.revision=g.revision
-         AND prev.position<g.position AND prev.status<>'succeeded')))
+         AND prev.attempt_no=1 AND prev.position<g.position AND prev.status<>'succeeded'))))
     ORDER BY g.checked_at NULLS FIRST,g.position,g.attempt_id LIMIT 1 FOR UPDATE OF g,t`,
       [this.project, gateway.origin],
     );
@@ -287,12 +288,20 @@ export class Generation {
             ]),
           ],
         );
-      } else if (status === 'succeeded') {
-        await q(
-          `UPDATE render_snapshot SET status='awaiting_review',seq=seq+1,updated_at=now() WHERE ${match} AND status='generating'
-          AND NOT EXISTS (SELECT 1 FROM render_generation WHERE ${match} AND status<>'succeeded')`,
+      } else if (status === 'succeeded' && asset) {
+        const [active] = await q(
+          'SELECT 1 FROM render_snapshot WHERE ' +
+            match +
+            " AND status='generating' FOR UPDATE",
           key,
         );
+        if (active) {
+          await selectRange(q, key, row.shot_id, row.attempt_id, [
+            0,
+            asset.nb_read_frames,
+          ]);
+          await refreshSelection(q, key);
+        }
       }
     });
   }

@@ -1,5 +1,7 @@
 # 汽车广告联调演练与数据速查
 
+> **当前 MVP**　[M5 实现与接口](../m5-selection.md)采用自动选用和按需选段，无人工审核环节。下文涉及人工审片的流程仅保留为扩展参考。单镜重做仍需费用授权。
+
 > **适用范围**　本文演练完整制片。M3 另用 FrameFlow 样例验证提交、查单和清单核验。见[单服务架构](../architecture.md)和[FrameFlow 接入](../frameflow.md)。
 
 [教程首页](README.md) · [MVP 设计缺口](../architecture.md#6-mvp-设计缺口与评审案例) · [渲染侧 v1 协议](../mvp-handoff.md)

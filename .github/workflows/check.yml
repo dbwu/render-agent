@@ -28,5 +28,8 @@ jobs:
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f schemas/render-service/changelog/001.sql
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f schemas/render-service/changelog/002.sql
           psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f schemas/render-service/changelog/003.sql
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f schemas/render-service/changelog/004.sql
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f schemas/render-service/changelog/005.sql
+          psql "$TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f schemas/render-service/changelog/006.sql
           npm test
       - run: docker build -t render-agent:test .

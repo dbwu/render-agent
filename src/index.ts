@@ -1,5 +1,6 @@
 import { buildApp } from './app.js';
 import { connect } from './infrastructure/database.js';
+import { frameConfig } from './infrastructure/frameflow.js';
 import { openSession } from './agent/runtime.js';
 import { id } from './modules/task/input.js';
 import { z } from 'zod';
@@ -15,6 +16,7 @@ const port = z.coerce
   .parse(env.PORT ?? 8080);
 const project = id.parse(env.RENDER_PROJECT ?? 'CAR');
 const generation = generationConfig(env);
+const frame = frameConfig(env);
 const config = {
   modelsPath: env.PI_MODELS_PATH,
   provider: env.PI_PROVIDER,
@@ -25,6 +27,7 @@ session.dispose();
 const db = await connect(env.DATABASE_URL, env.RENDER_DATA_DIR);
 const app = buildApp(db, project, true, true, {
   generation,
+  frame,
   infer: config.provider && config.model ? piInference(config) : undefined,
   profile: z
     .enum(['TEXT@1', 'mh3Cinema'])
@@ -33,7 +36,7 @@ const app = buildApp(db, project, true, true, {
 });
 try {
   await db.query(
-    'SELECT render_snapshot.plan FROM render_task,render_snapshot,render_job,render_generation LIMIT 0',
+    'SELECT render_snapshot.plan,render_job.prepared FROM render_task,render_snapshot,render_job,render_generation,render_delivery LIMIT 0',
   );
   await app.listen({ host: env.HOST ?? '127.0.0.1', port });
   for (const signal of ['SIGTERM', 'SIGINT'])

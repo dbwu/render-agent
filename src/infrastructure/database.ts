@@ -44,12 +44,21 @@ export async function connect(
   }
   if (directory !== 'memory://') await mkdir(directory, { recursive: true });
   const local = new PGlite(directory);
-  const installed = await local.query<{ installed: boolean }>(
-    "SELECT to_regclass('render_generation') IS NOT NULL AS installed",
+  const installed = await local.query<{
+    installed: boolean;
+    m5: boolean;
+    m6: boolean;
+    m3: boolean;
+  }>(
+    "SELECT to_regclass('render_generation') IS NOT NULL AS installed, to_regclass('render_selected_once') IS NOT NULL AS m5, to_regclass('render_delivery') IS NOT NULL AS m6, to_regclass('render_job_pending') IS NOT NULL AS m3",
   );
-  if (!installed.rows[0]?.installed)
+  const state = installed.rows[0]!;
+  if (!state.m3)
     await local.transaction(async (tx) => {
-      for (const migration of ['001', '002', '003'])
+      const applied = state.m6 ? 5 : state.m5 ? 4 : state.installed ? 3 : 0;
+      for (const migration of ['001', '002', '003', '004', '005', '006'].slice(
+        applied,
+      ))
         await tx.exec(
           await readFile(
             new URL(
